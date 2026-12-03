@@ -36,6 +36,7 @@ foreach (['alchemy_forms_option_field_types'] as $fn) {
     eval($m[0]);
 }
 
+require __DIR__ . '/../includes/mailchimp.php';
 require __DIR__ . '/../includes/import.php';
 
 $failures = 0;

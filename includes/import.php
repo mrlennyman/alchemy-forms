@@ -61,9 +61,11 @@ function alchemy_forms_import_page() {
                 <li><?php esc_html_e('Informational HTML blocks and divider lines, converted to HTML content blocks.', 'alchemy-forms'); ?></li>
                 <li><?php esc_html_e('Simple "show this field only if another field equals a value" conditional logic — including on HTML blocks and across steps.', 'alchemy-forms'); ?></li>
                 <li><?php esc_html_e('Recipient email(s), submit button text, and success message.', 'alchemy-forms'); ?></li>
+                <li><?php esc_html_e('On a dropdown, radio or checkbox field whose options have their own stored values (e.g. a newsletter picker), those values are set up as Mailchimp tags — switched off until you connect Mailchimp.', 'alchemy-forms'); ?></li>
             </ul>
             <p><strong><?php esc_html_e("What doesn't", 'alchemy-forms'); ?></strong></p>
             <ul style="list-style:disc;margin-left:1.5em;">
+                <li><?php esc_html_e('Connections to other services (such as your Mailchimp API key and audience) aren\'t part of a Ninja Forms export — enter them under Email Marketing after importing.', 'alchemy-forms'); ?></li>
                 <li><?php esc_html_e('Only one condition per field is kept.', 'alchemy-forms'); ?></li>
                 <li><?php esc_html_e('Conditions using a comparator other than "equals"/"is not" are skipped (the affected field will always show).', 'alchemy-forms'); ?></li>
             </ul>
@@ -236,6 +238,7 @@ function alchemy_forms_map_nf_import($data, $parts) {
     $key_to_label = [];
     $submit_text  = '';
     $current_part = null;
+    $mailchimp_tags = null; // uid/label/map/example/used_all of the field whose option values look like Mailchimp tags
 
     foreach ($ordered_keys as $entry) {
         $nf_key = $entry['key'];
@@ -320,6 +323,16 @@ function alchemy_forms_map_nf_import($data, $parts) {
                 }
             }
             $field['options'] = $options;
+
+            // Ninja Forms options carry a stored "value" alongside the label —
+            // on a newsletter-style dropdown that value is typically the
+            // Mailchimp tag. Keep the first field where it clearly is.
+            if ($mailchimp_tags === null && !empty($nf_field['options']) && is_array($nf_field['options'])) {
+                $mapping = alchemy_forms_nf_tag_mapping_from_options($nf_field['options']);
+                if ($mapping['map']) {
+                    $mailchimp_tags = ['uid' => $uid, 'label' => $field['label']] + $mapping;
+                }
+            }
         }
 
         $fields[] = $field;
@@ -415,13 +428,93 @@ function alchemy_forms_map_nf_import($data, $parts) {
         $summary[] = __('No supported fields were found in this file.', 'alchemy-forms');
     }
 
+    $settings = [
+        'recipient'   => $recipient,
+        'submit_text' => $submit_text !== '' ? $submit_text : __('Submit', 'alchemy-forms'),
+        'success_msg' => $success_msg,
+    ];
+
+    // Set up, but left switched off: the Ninja Forms export doesn't include
+    // the Mailchimp connection, so the API key/audience/field mapping still
+    // have to be entered under Email Marketing → Mailchimp.
+    if ($mailchimp_tags !== null) {
+        $settings['integrations'] = [
+            'mailchimp' => [
+                'enabled'          => 0,
+                'api_key'          => '',
+                'list_id'          => '',
+                'email_field'      => '',
+                'first_name_field' => '',
+                'last_name_field'  => '',
+                'tags_everyone'    => '',
+                'tag_field'        => $mailchimp_tags['uid'],
+                'tag_map'          => $mailchimp_tags['map'],
+            ],
+        ];
+        /* translators: 1: field label, 2: one example "option → tag" pair */
+        $line = sprintf(__('The options of "%1$s" came with their own values in Ninja Forms (for example %2$s), so they were set up as Mailchimp tags under Email Marketing → Mailchimp. Mailchimp itself isn\'t connected yet — add your API key, pick the audience, map the email field and switch it on there.', 'alchemy-forms'), $mailchimp_tags['label'], $mailchimp_tags['example']);
+        if ($mailchimp_tags['used_all']) {
+            $line .= ' ' . __('An option with the value "all" was given the tags of every other option — check that\'s what you want.', 'alchemy-forms');
+        }
+        $summary[] = $line;
+    }
+
     return [
         'fields'   => $fields,
-        'settings' => [
-            'recipient'   => $recipient,
-            'submit_text' => $submit_text !== '' ? $submit_text : __('Submit', 'alchemy-forms'),
-            'success_msg' => $success_msg,
-        ],
+        'settings' => $settings,
         'summary'  => $summary,
     ];
+}
+
+/**
+ * Builds a Mailchimp "tag by answer" mapping from a Ninja Forms option list.
+ * Only does anything when the options carry stored values that differ from
+ * their labels (e.g. label "Practice News (weekly)", value "Practice News") —
+ * not when the value is just the label repeated, and not for purely numeric
+ * values, which are quiz/score values rather than tag names. An option whose
+ * value is "all" is given every other option's tag. Returns
+ * ['map' => [['option' => label, 'tags' => 'a, b'], …], 'example' => '…',
+ * 'used_all' => bool]; 'map' is empty when nothing qualifies.
+ */
+function alchemy_forms_nf_tag_mapping_from_options($nf_options) {
+    $none = ['map' => [], 'example' => '', 'used_all' => false];
+
+    $rows = [];
+    foreach ($nf_options as $opt) {
+        if (!is_array($opt)) continue;
+        $label = isset($opt['label']) ? sanitize_text_field($opt['label']) : '';
+        $value = isset($opt['value']) ? sanitize_text_field($opt['value']) : '';
+        if ($label === '') continue;
+        $rows[] = [$label, $value];
+    }
+
+    $distinct = false;
+    foreach ($rows as $row) {
+        if ($row[1] !== '' && !is_numeric($row[1]) && strcasecmp($row[0], $row[1]) !== 0) $distinct = true;
+    }
+    if (!$distinct) return $none;
+
+    $others = [];
+    foreach ($rows as $row) {
+        if ($row[1] !== '' && !is_numeric($row[1]) && strtolower($row[1]) !== 'all') $others[] = $row[1];
+    }
+
+    $map      = [];
+    $example  = '';
+    $used_all = false;
+    foreach ($rows as $row) {
+        $is_all = strtolower($row[1]) === 'all';
+        if ($is_all) {
+            $tags     = $others;
+            $used_all = true;
+        } else {
+            $tags = ($row[1] !== '' && !is_numeric($row[1])) ? [$row[1]] : [];
+        }
+        $tags = alchemy_forms_mailchimp_parse_tags($tags);
+        if (!$tags) continue;
+        $map[] = ['option' => $row[0], 'tags' => implode(', ', $tags)];
+        if ($example === '' && !$is_all) $example = '"' . $row[0] . '" → ' . implode(', ', $tags);
+    }
+
+    return $map ? ['map' => $map, 'example' => $example, 'used_all' => $used_all] : $none;
 }

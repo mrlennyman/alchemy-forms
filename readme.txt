@@ -4,7 +4,7 @@ Tags: forms, form builder, contact form, multi-step forms, entries
 Requires at least: 6.2
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 3.4.0
+Stable tag: 3.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -45,6 +45,10 @@ Alchemy Forms registers three **read-only** abilities in the `alchemy-forms` cat
 All three require `manage_options` — entries can contain personal information submitted by site visitors, so this is intentionally not loosened to a lower capability.
 
 == Changelog ==
+
+= 3.5.0 =
+* Mailchimp tags. On the Mailchimp tab, add tags to everyone who submits, and/or pick a dropdown, radio or checkbox field and choose which tag(s) each answer adds — e.g. a newsletter picker where "Practice News (weekly)" adds the tag "Practice News" and "All Newsletters" adds all four. Tags are only ever added (never removed, and existing tags on the contact are untouched), and Mailchimp creates a tag the first time it's used. A checkbox field can add several answers' tags at once. Nothing changes for forms that don't use it.
+* The Ninja Forms importer now carries over dropdown/radio/checkbox option values: when options have stored values that differ from their labels (a newsletter picker is the typical case), they're set up as the Mailchimp tag mapping — with a value of "all" given every other option's tag — and the import summary says so. Mailchimp is left switched off, because a Ninja Forms export doesn't include the API key or audience; connect it on the Mailchimp tab.
 
 = 3.4.0 =
 * File upload fields have an "Allow multiple files" option — visitors can pick up to 10 files at once (PDF/JPG/PNG, 5MB each). Every file is checked before any is saved, an error names the offending file, and the entry, notification email attachments and entry view list/link every file.

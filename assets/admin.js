@@ -278,6 +278,17 @@ jQuery(function ($) {
     });
 
     /* -------------------------------------------------------------------
+     * Mailchimp "tag by answer" — every option-type field's mapping rows are
+     * rendered, hidden; show only the block for the field picked above.
+     * ---------------------------------------------------------------- */
+    $('#wa_mailchimp_tag_field').on('change', function () {
+        var uid = $(this).val();
+        $('.wa-mailchimp-tag-map').each(function () {
+            $(this).toggle($(this).attr('data-field') === uid);
+        });
+    });
+
+    /* -------------------------------------------------------------------
      * Payment box — show/hide the options once "Require payment" is
      * checked, and swap between the fixed/variable amount rows.
      * ---------------------------------------------------------------- */

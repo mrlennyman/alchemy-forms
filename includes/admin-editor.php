@@ -708,7 +708,12 @@ function alchemy_forms_field_picker($post_id) {
     foreach ($form_fields as $f) {
         if (empty($f['uid']) || empty($f['label'])) continue;
         if (isset($f['type']) && in_array($f['type'], $noninput_types, true)) continue;
-        $picker[] = ['uid' => $f['uid'], 'label' => $f['label']];
+        $picker[] = [
+            'uid'     => $f['uid'],
+            'label'   => $f['label'],
+            'type'    => isset($f['type']) ? $f['type'] : '',
+            'options' => (isset($f['options']) && is_array($f['options'])) ? array_values($f['options']) : [],
+        ];
     }
     return $picker;
 }
@@ -913,6 +918,19 @@ function alchemy_forms_mailchimp_tab($post, $picker) {
     $email_field = isset($mailchimp['email_field']) ? $mailchimp['email_field'] : '';
     $first_field = isset($mailchimp['first_name_field']) ? $mailchimp['first_name_field'] : '';
     $last_field  = isset($mailchimp['last_name_field']) ? $mailchimp['last_name_field'] : '';
+    $tags_everyone = isset($mailchimp['tags_everyone']) ? $mailchimp['tags_everyone'] : '';
+    $tag_field     = isset($mailchimp['tag_field']) ? $mailchimp['tag_field'] : '';
+
+    // Saved tags per option label, for pre-filling the mapping rows below.
+    $saved_tags = [];
+    if (!empty($mailchimp['tag_map']) && is_array($mailchimp['tag_map'])) {
+        foreach ($mailchimp['tag_map'] as $row) {
+            if (is_array($row) && isset($row['option'])) $saved_tags[$row['option']] = isset($row['tags']) ? $row['tags'] : '';
+        }
+    }
+    $option_pickers = array_values(array_filter($picker, function ($p) {
+        return in_array($p['type'], alchemy_forms_option_field_types(), true) && !empty($p['options']);
+    }));
 
     $cached_lists = get_transient('alchemy_forms_mailchimp_lists_' . $post->ID);
     if (!is_array($cached_lists)) $cached_lists = [];
@@ -985,6 +1003,35 @@ function alchemy_forms_mailchimp_tab($post, $picker) {
             <span id="wa-mailchimp-lists-status" class="description"></span>
         </p>
     </div>
+
+    <h4 style="margin-top:20px;"><?php esc_html_e('Tags', 'alchemy-forms'); ?></h4>
+    <p class="description" style="margin-top:-8px;"><?php esc_html_e('Tags are added to the subscriber in Mailchimp — never removed, and Mailchimp creates a tag the first time it\'s used. Separate several tags with commas.', 'alchemy-forms'); ?></p>
+    <p>
+        <label for="wa_mailchimp_tags_everyone"><?php esc_html_e('Tags for everyone who submits', 'alchemy-forms'); ?></label>
+        <input type="text" id="wa_mailchimp_tags_everyone" name="wa_settings[integrations][mailchimp][tags_everyone]" value="<?php echo esc_attr($tags_everyone); ?>" class="widefat" placeholder="<?php esc_attr_e('e.g. Website signup', 'alchemy-forms'); ?>">
+    </p>
+    <p>
+        <label for="wa_mailchimp_tag_field"><?php esc_html_e('Tag by answer — field', 'alchemy-forms'); ?></label>
+        <select id="wa_mailchimp_tag_field" name="wa_settings[integrations][mailchimp][tag_field]" class="widefat">
+            <option value=""><?php esc_html_e('— None —', 'alchemy-forms'); ?></option>
+            <?php foreach ($option_pickers as $p) : ?>
+                <option value="<?php echo esc_attr($p['uid']); ?>" <?php selected($tag_field, $p['uid']); ?>><?php echo esc_html($p['label']); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <span class="description"><?php esc_html_e('A dropdown, radio or checkbox field. Whatever the visitor picks decides which tags they get. Save the form after changing a field\'s options to refresh the list below.', 'alchemy-forms'); ?></span>
+    </p>
+    <?php foreach ($option_pickers as $p) : ?>
+        <div class="wa-mailchimp-tag-map" data-field="<?php echo esc_attr($p['uid']); ?>" <?php echo $tag_field === $p['uid'] ? '' : 'style="display:none;"'; ?>>
+            <p class="description"><strong><?php echo esc_html(sprintf(__('Tags for each answer to "%s"', 'alchemy-forms'), $p['label'])); ?></strong></p>
+            <?php foreach ($p['options'] as $oi => $option) : ?>
+                <p>
+                    <label for="wa_mailchimp_tags_<?php echo esc_attr($p['uid'] . '_' . $oi); ?>"><?php echo esc_html($option); ?></label>
+                    <input type="hidden" name="wa_settings[integrations][mailchimp][tag_map][<?php echo esc_attr($p['uid']); ?>][<?php echo (int) $oi; ?>][option]" value="<?php echo esc_attr($option); ?>">
+                    <input type="text" id="wa_mailchimp_tags_<?php echo esc_attr($p['uid'] . '_' . $oi); ?>" name="wa_settings[integrations][mailchimp][tag_map][<?php echo esc_attr($p['uid']); ?>][<?php echo (int) $oi; ?>][tags]" value="<?php echo esc_attr($tag_field === $p['uid'] && isset($saved_tags[$option]) ? $saved_tags[$option] : ''); ?>" class="widefat" placeholder="<?php esc_attr_e('Tags to add (comma-separated), or leave empty', 'alchemy-forms'); ?>">
+                </p>
+            <?php endforeach; ?>
+        </div>
+    <?php endforeach; ?>
     <?php
 }
 
@@ -1312,14 +1359,7 @@ add_action('save_post_wa_form', function ($post_id) {
                 'email_field' => isset($aweber_in['email_field']) ? sanitize_text_field($aweber_in['email_field']) : '',
                 'name_field'  => isset($aweber_in['name_field']) ? sanitize_text_field($aweber_in['name_field']) : '',
             ],
-            'mailchimp' => [
-                'enabled'          => !empty($mailchimp_in['enabled']) ? 1 : 0,
-                'api_key'          => isset($mailchimp_in['api_key']) ? sanitize_text_field($mailchimp_in['api_key']) : '',
-                'list_id'          => isset($mailchimp_in['list_id']) ? sanitize_text_field($mailchimp_in['list_id']) : '',
-                'email_field'      => isset($mailchimp_in['email_field']) ? sanitize_text_field($mailchimp_in['email_field']) : '',
-                'first_name_field' => isset($mailchimp_in['first_name_field']) ? sanitize_text_field($mailchimp_in['first_name_field']) : '',
-                'last_name_field'  => isset($mailchimp_in['last_name_field']) ? sanitize_text_field($mailchimp_in['last_name_field']) : '',
-            ],
+            'mailchimp' => alchemy_forms_sanitize_mailchimp_config($mailchimp_in),
         ];
 
         $stripe_in = (isset($s['stripe']) && is_array($s['stripe'])) ? $s['stripe'] : [];
