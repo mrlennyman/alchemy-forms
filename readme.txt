@@ -4,7 +4,7 @@ Tags: forms, form builder, contact form, multi-step forms, entries
 Requires at least: 6.2
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 3.3.1
+Stable tag: 3.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -45,6 +45,11 @@ Alchemy Forms registers three **read-only** abilities in the `alchemy-forms` cat
 All three require `manage_options` — entries can contain personal information submitted by site visitors, so this is intentionally not loosened to a lower capability.
 
 == Changelog ==
+
+= 3.4.0 =
+* File upload fields have an "Allow multiple files" option — visitors can pick up to 10 files at once (PDF/JPG/PNG, 5MB each). Every file is checked before any is saved, an error names the offending file, and the entry, notification email attachments and entry view list/link every file.
+* New Style options for the file upload box (Inputs tab, under "File upload fields"): box padding (the box had a fixed 16px inner padding, which made upload fields look like they had extra spacing regardless of the form's gap setting), box background color, a "Transparent background" switch, and the text color for the "No file chosen"/hint text (previously labelled "File upload hint color") — e.g. white text on a transparent box over a dark background.
+* New Button options: its own corner radius (leave empty to keep matching the Container tab's radius; large values give a pill shape) and a margin on each side that accepts negative values, applied to the Submit button and the multi-step Next/Back buttons. Both are off by default — existing forms look exactly as before.
 
 = 3.3.1 =
 * Fixed the Ninja Forms importer skipping dropdown ("listselect") fields with a "fields aren't supported" warning, even though the import page lists dropdowns as carried over. They now import as dropdown fields with their label, required flag and options, and can be used as a condition trigger like any other imported field. (Multi-select dropdowns, "listmultiselect", are still skipped — there's no equivalent field type.)

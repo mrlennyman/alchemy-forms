@@ -3,7 +3,7 @@
  * Plugin Name: Alchemy Forms
  * Plugin URI:  https://websitealchemy.com
  * Description: Lightweight form builder with editable fields, layout control, file uploads, and an entries dashboard with CSV export.
- * Version:     3.3.1
+ * Version:     3.4.0
  * Author:      Website Alchemy
  * Author URI:  https://websitealchemy.com
  * License:     GPL-2.0-or-later
@@ -12,7 +12,7 @@
 
 if (!defined('ABSPATH')) exit;
 
-define('ALCHEMY_FORMS_VERSION', '3.3.1');
+define('ALCHEMY_FORMS_VERSION', '3.4.0');
 define('ALCHEMY_FORMS_DIR', plugin_dir_path(__FILE__));
 define('ALCHEMY_FORMS_URL', plugin_dir_url(__FILE__));
 
@@ -329,6 +329,21 @@ function alchemy_forms_resolve_style_weight($style, $key, $d, $weight_opts, $leg
     $val = (int) alchemy_forms_resolve_style_value($style, $key, $d, $legacy_key);
     return isset($weight_opts[$val]) ? $val : (int) $d[$key];
 }
+/**
+ * Optional settings where "left blank" is itself meaningful (e.g. the button
+ * radius falls back to the form's corner radius, the upload box background
+ * falls back to the Inputs background) — unlike the resolvers above, these
+ * return '' rather than substituting a default when nothing valid is stored.
+ */
+function alchemy_forms_resolve_style_optional_px($style, $key, $min = 0, $max = 999) {
+    $val = isset($style[$key]) ? $style[$key] : '';
+    return ($val !== '' && is_numeric($val)) ? min($max, max($min, (int) $val)) : '';
+}
+function alchemy_forms_resolve_style_optional_color($style, $key) {
+    $val = isset($style[$key]) ? $style[$key] : '';
+    $hex = $val !== '' ? sanitize_hex_color($val) : '';
+    return $hex ? $hex : '';
+}
 function alchemy_forms_resolve_style_choice($style, $key, $d, $valid_keys) {
     $val = $style[$key] ?? null;
     return ($val !== null && in_array($val, $valid_keys, true)) ? $val : $d[$key];
@@ -392,6 +407,11 @@ function alchemy_forms_style_defaults() {
         'input_padding'        => 10,
         'field_gap'            => 20,
         'input_hint_color'     => '#5B6B60',
+        // File upload box. Padding defaults to the previously hard-coded 1rem;
+        // a blank background means "same as the Inputs background".
+        'upload_padding'       => 16,
+        'upload_bg_color'      => '',
+        'upload_bg_transparent' => 0,
 
         // Placeholder text (its own tab, independent of real input text)
         'placeholder_color'      => '#5B6B60',
@@ -411,6 +431,11 @@ function alchemy_forms_style_defaults() {
         'button_width'         => 'auto',
         'button_align'         => 'left',
         'button_spacing'       => 28,
+        'button_radius'        => '', // blank = same as the Container tab's corner radius
+        'button_margin_top'    => 0,
+        'button_margin_right'  => 0,
+        'button_margin_bottom' => 0,
+        'button_margin_left'   => 0,
 
         // Steps (multi-step progress bar, step title, "Step X of Y" label)
         'step_color'           => '#2F4F3E',

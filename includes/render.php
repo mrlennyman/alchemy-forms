@@ -3,6 +3,9 @@ if (!defined('ABSPATH')) exit;
 
 add_shortcode('wa_form', 'alchemy_forms_render_shortcode');
 
+// Most files one "Allow multiple files" upload field accepts in a single submission.
+if (!defined('ALCHEMY_FORMS_MAX_FILES_PER_FIELD')) define('ALCHEMY_FORMS_MAX_FILES_PER_FIELD', 10);
+
 function alchemy_forms_render_shortcode($atts) {
     $atts    = shortcode_atts(['id' => 0, 'title' => ''], $atts, 'wa_form');
     $form_id = (int) $atts['id'];
@@ -175,13 +178,24 @@ function alchemy_forms_render_shortcode($atts) {
                 $errors_before = count($errors);
 
                 if ($field['type'] === 'file') {
-                    $file_result = alchemy_forms_handle_upload($name, !empty($field['required']), $label, $errors);
-                    if ($file_result) {
-                        $entry_data[$label] = $file_result['url'];
-                        $attachment_paths[] = $file_result['path'];
-                        if ($file_result['id']) $attachment_ids[] = $file_result['id'];
+                    if (!empty($field['multiple'])) {
+                        // One URL per line, so the entry view can link each one.
+                        $urls = [];
+                        foreach (alchemy_forms_handle_uploads($name, !empty($field['required']), $label, $errors) as $file_result) {
+                            $urls[]             = $file_result['url'];
+                            $attachment_paths[] = $file_result['path'];
+                            if ($file_result['id']) $attachment_ids[] = $file_result['id'];
+                        }
+                        $entry_data[$label] = implode("\n", $urls);
                     } else {
-                        $entry_data[$label] = '';
+                        $file_result = alchemy_forms_handle_upload($name, !empty($field['required']), $label, $errors);
+                        if ($file_result) {
+                            $entry_data[$label] = $file_result['url'];
+                            $attachment_paths[] = $file_result['path'];
+                            if ($file_result['id']) $attachment_ids[] = $file_result['id'];
+                        } else {
+                            $entry_data[$label] = '';
+                        }
                     }
                     if (!empty($field['uid'])) $values_by_uid[$field['uid']] = $entry_data[$label];
                 } elseif ($field['type'] === 'checkbox') {
@@ -321,7 +335,7 @@ function alchemy_forms_render_shortcode($atts) {
 
     ob_start();
     ?>
-    <div class="wa-form-wrap<?php echo !empty($style['mobile_full_width']) ? ' wa-mobile-full-width' : ''; ?>" style="<?php echo esc_attr($style['inline']); ?>" data-ajax-url="<?php echo esc_url(admin_url('admin-ajax.php')); ?>" data-title="<?php echo esc_attr($atts['title']); ?>" data-embed-post-id="<?php echo (int) get_the_ID(); ?>">
+    <div class="wa-form-wrap<?php echo !empty($style['mobile_full_width']) ? ' wa-mobile-full-width' : ''; ?><?php echo !empty($style['button_margin_active']) ? ' wa-button-margin' : ''; ?>" style="<?php echo esc_attr($style['inline']); ?>" data-ajax-url="<?php echo esc_url(admin_url('admin-ajax.php')); ?>" data-title="<?php echo esc_attr($atts['title']); ?>" data-embed-post-id="<?php echo (int) get_the_ID(); ?>">
         <?php if ($atts['title'] !== '') : ?>
             <h2 class="wa-form-title"><?php echo esc_html($atts['title']); ?></h2>
         <?php endif; ?>
@@ -602,10 +616,12 @@ function alchemy_forms_render_field_markup($field, $form_id, $values, $condition
             <?php if ($type === 'textarea') : ?>
                 <textarea id="<?php echo esc_attr($id); ?>" name="<?php echo esc_attr($name); ?>" rows="4"<?php echo $placeholder_attr; ?> <?php echo $req ? 'required aria-required="true"' : ''; ?>><?php echo esc_textarea($val); ?></textarea>
 
-            <?php elseif ($type === 'file') : ?>
+            <?php elseif ($type === 'file') : $multiple = !empty($field['multiple']); ?>
                 <div class="wa-file-input">
-                    <input type="file" id="<?php echo esc_attr($id); ?>" name="<?php echo esc_attr($name); ?>" accept=".pdf,.jpg,.jpeg,.png" <?php echo $req ? 'required aria-required="true"' : ''; ?>>
-                    <span class="wa-file-hint"><?php esc_html_e('PDF, JPG or PNG, up to 5MB', 'alchemy-forms'); ?></span>
+                    <input type="file" id="<?php echo esc_attr($id); ?>" name="<?php echo esc_attr($multiple ? $name . '[]' : $name); ?>" accept=".pdf,.jpg,.jpeg,.png" <?php echo $multiple ? 'multiple' : ''; ?> <?php echo $req ? 'required aria-required="true"' : ''; ?>>
+                    <span class="wa-file-hint"><?php echo $multiple
+                        ? esc_html(sprintf(__('PDF, JPG or PNG, up to 5MB each (max %d files)', 'alchemy-forms'), ALCHEMY_FORMS_MAX_FILES_PER_FIELD))
+                        : esc_html__('PDF, JPG or PNG, up to 5MB', 'alchemy-forms'); ?></span>
                 </div>
 
             <?php elseif ($type === 'select') : ?>
@@ -654,33 +670,134 @@ function alchemy_forms_handle_upload($input_name, $required, $label, array &$err
         return null;
     }
 
-    $file      = $_FILES[$input_name];
+    $file  = $_FILES[$input_name];
+    $check = alchemy_forms_validate_upload($file);
+    if (is_wp_error($check)) {
+        $errors[] = $check->get_error_message();
+        return null;
+    }
+
+    $stored = alchemy_forms_store_upload($file);
+    if (is_wp_error($stored)) {
+        $errors[] = $stored->get_error_message();
+        return null;
+    }
+    return $stored;
+}
+
+/**
+ * Multiple-file counterpart of alchemy_forms_handle_upload(), for a file
+ * field with "Allow multiple files" on (its input is named "name[]", so
+ * PHP hands back $_FILES[name] with each property as a parallel array).
+ * Every file is validated before any is stored, so one bad file doesn't
+ * leave the others sitting in the Media Library. Returns a list of
+ * ['url', 'path', 'id'] results (empty on any error or if nothing was
+ * chosen); appends to $errors by reference, naming the offending file.
+ */
+function alchemy_forms_handle_uploads($input_name, $required, $label, array &$errors) {
+    $files = alchemy_forms_normalize_files_array($input_name);
+
+    if (empty($files)) {
+        if ($required) {
+            /* translators: %s: field label */
+            $errors[] = sprintf(__('%s is required.', 'alchemy-forms'), $label);
+        }
+        return [];
+    }
+
+    if (count($files) > ALCHEMY_FORMS_MAX_FILES_PER_FIELD) {
+        /* translators: 1: field label, 2: maximum number of files */
+        $errors[] = sprintf(__('%1$s: please choose no more than %2$d files.', 'alchemy-forms'), $label, ALCHEMY_FORMS_MAX_FILES_PER_FIELD);
+        return [];
+    }
+
+    $had_error = false;
+    foreach ($files as $file) {
+        $check = alchemy_forms_validate_upload($file);
+        if (is_wp_error($check)) {
+            /* translators: 1: file name, 2: what was wrong with it */
+            $errors[] = sprintf(__('%1$s — %2$s', 'alchemy-forms'), sanitize_file_name($file['name']), $check->get_error_message());
+            $had_error = true;
+        }
+    }
+    if ($had_error) return [];
+
+    $results = [];
+    foreach ($files as $file) {
+        $stored = alchemy_forms_store_upload($file);
+        if (is_wp_error($stored)) {
+            $errors[] = sprintf(__('%1$s — %2$s', 'alchemy-forms'), sanitize_file_name($file['name']), $stored->get_error_message());
+            // Hand back what was already stored so the caller can clean it
+            // up along with the rest of a failed submission's uploads.
+            return $results;
+        }
+        $results[] = $stored;
+    }
+    return $results;
+}
+
+/**
+ * Turns PHP's "name[]" upload structure ($_FILES[x]['name'][0], ['name'][1]…)
+ * into a plain list of per-file arrays, dropping empty slots (a visitor who
+ * chose nothing still submits one empty entry).
+ */
+function alchemy_forms_normalize_files_array($input_name) {
+    if (empty($_FILES[$input_name]['name'])) return [];
+
+    $raw = $_FILES[$input_name];
+    foreach (['name', 'type', 'tmp_name', 'error', 'size'] as $key) {
+        $raw[$key] = isset($raw[$key]) ? (array) $raw[$key] : [];
+    }
+
+    $files = [];
+    foreach ($raw['name'] as $i => $name) {
+        if ($name === '' || $name === null) continue;
+        $files[] = [
+            'name'     => $name,
+            'type'     => isset($raw['type'][$i]) ? $raw['type'][$i] : '',
+            'tmp_name' => isset($raw['tmp_name'][$i]) ? $raw['tmp_name'][$i] : '',
+            'error'    => isset($raw['error'][$i]) ? (int) $raw['error'][$i] : UPLOAD_ERR_NO_FILE,
+            'size'     => isset($raw['size'][$i]) ? (int) $raw['size'][$i] : 0,
+        ];
+    }
+    return $files;
+}
+
+/**
+ * Checks one uploaded file (PHP upload error, size, real type) without
+ * storing anything. Returns true, or a WP_Error whose message is safe to
+ * show the visitor.
+ */
+function alchemy_forms_validate_upload(array $file) {
     $allowed   = ['image/jpeg', 'image/png', 'application/pdf'];
     $max_bytes = 5 * 1024 * 1024;
 
     if ($file['error'] !== UPLOAD_ERR_OK) {
-        $errors[] = __('There was a problem uploading your file — please try again.', 'alchemy-forms');
-        return null;
+        return new WP_Error('upload_error', __('There was a problem uploading your file — please try again.', 'alchemy-forms'));
     }
     if ($file['size'] > $max_bytes) {
-        $errors[] = __('That file is too large — please keep it under 5MB.', 'alchemy-forms');
-        return null;
+        return new WP_Error('upload_too_large', __('That file is too large — please keep it under 5MB.', 'alchemy-forms'));
     }
     // Check the real type, not just what the browser claims.
     $check = wp_check_filetype_and_ext($file['tmp_name'], $file['name']);
     if (empty($check['type']) || !in_array($check['type'], $allowed, true)) {
-        $errors[] = __('Please upload a PDF, JPG or PNG file.', 'alchemy-forms');
-        return null;
+        return new WP_Error('upload_bad_type', __('Please upload a PDF, JPG or PNG file.', 'alchemy-forms'));
     }
+    return true;
+}
 
+/**
+ * Moves an already-validated upload into the uploads folder and registers it
+ * in the Media Library. Returns ['url', 'path', 'id'], or a WP_Error.
+ */
+function alchemy_forms_store_upload(array $file) {
     require_once ABSPATH . 'wp-admin/includes/file.php';
     require_once ABSPATH . 'wp-admin/includes/image.php';
     require_once ABSPATH . 'wp-admin/includes/media.php';
 
     $upload = wp_handle_upload($file, ['test_form' => false]);
     if (isset($upload['error'])) {
-        $errors[] = __('Upload failed:', 'alchemy-forms') . ' ' . $upload['error'];
-        return null;
+        return new WP_Error('upload_failed', __('Upload failed:', 'alchemy-forms') . ' ' . $upload['error']);
     }
 
     $attach_id = wp_insert_attachment([
@@ -754,6 +871,14 @@ function alchemy_forms_resolve_style($style_settings) {
     [$ifr, $ifg, $ifb] = alchemy_forms_hex_to_rgb($input_focus);
     $input_focus_shadow = sprintf('rgba(%d, %d, %d, 0.15)', $ifr, $ifg, $ifb);
     $upload_hover    = alchemy_forms_resolve_style_color($style_settings, 'upload_hover_color', $d);
+    $upload_padding  = alchemy_forms_resolve_style_px($style_settings, 'upload_padding', $d, 0, 100);
+    // Transparent beats a chosen color; neither falls back to the Inputs background.
+    if (!empty($style_settings['upload_bg_transparent'])) {
+        $upload_bg = 'transparent';
+    } else {
+        $upload_bg_hex = alchemy_forms_resolve_style_optional_color($style_settings, 'upload_bg_color');
+        $upload_bg     = $upload_bg_hex !== '' ? $upload_bg_hex : 'var(--wa-input-bg)';
+    }
     $input_font_key  = alchemy_forms_resolve_style_font($style_settings, 'input_font', $ld, $google_fonts);
     $input_weight    = alchemy_forms_resolve_style_weight($style_settings, 'input_weight', $ld, $weight_opts);
     $input_font_size = alchemy_forms_resolve_style_px($style_settings, 'input_font_size', $d);
@@ -788,6 +913,16 @@ function alchemy_forms_resolve_style($style_settings) {
     $button_width      = alchemy_forms_resolve_style_choice($style_settings, 'button_width', $d, array_keys($button_width_opts));
     $button_align      = alchemy_forms_resolve_style_choice($style_settings, 'button_align', $d, array_keys($button_align_opts));
     $button_spacing    = alchemy_forms_resolve_style_px($style_settings, 'button_spacing', $d, 0, 200);
+    $button_radius     = alchemy_forms_resolve_style_optional_px($style_settings, 'button_radius', 0, 999);
+    $button_margins    = [
+        'top'    => alchemy_forms_resolve_style_px($style_settings, 'button_margin_top', $d, -200, 200),
+        'right'  => alchemy_forms_resolve_style_px($style_settings, 'button_margin_right', $d, -200, 200),
+        'bottom' => alchemy_forms_resolve_style_px($style_settings, 'button_margin_bottom', $d, -200, 200),
+        'left'   => alchemy_forms_resolve_style_px($style_settings, 'button_margin_left', $d, -200, 200),
+    ];
+    // Margin is only applied (via a wrapper class) once at least one side is
+    // non-zero, so an untouched form keeps whatever button margin its theme gives it.
+    $button_margin_active = (bool) array_filter($button_margins);
 
     $step_color       = alchemy_forms_resolve_style_color($style_settings, 'step_color', $d);
     $step_font_key    = alchemy_forms_resolve_style_font($style_settings, 'step_font', $ld, $google_fonts);
@@ -848,6 +983,8 @@ function alchemy_forms_resolve_style($style_settings) {
         '--wa-input-focus'   => $input_focus,
         '--wa-input-focus-shadow' => $input_focus_shadow,
         '--wa-upload-hover'  => $upload_hover,
+        '--wa-upload-padding' => $upload_padding . 'px',
+        '--wa-upload-bg'     => $upload_bg,
         '--wa-input-font'    => $google_fonts[$input_font_key]['family'],
         '--wa-input-weight'  => $input_weight,
         '--wa-input-size'    => $input_font_size . 'px',
@@ -872,6 +1009,11 @@ function alchemy_forms_resolve_style($style_settings) {
         '--wa-button-width'     => ($button_width === 'full') ? '100%' : 'auto',
         '--wa-button-align'     => $button_align,
         '--wa-button-spacing'   => $button_spacing . 'px',
+        '--wa-button-radius'    => $button_radius !== '' ? $button_radius . 'px' : 'var(--wa-radius)',
+        '--wa-button-margin-top'    => $button_margins['top'] . 'px',
+        '--wa-button-margin-right'  => $button_margins['right'] . 'px',
+        '--wa-button-margin-bottom' => $button_margins['bottom'] . 'px',
+        '--wa-button-margin-left'   => $button_margins['left'] . 'px',
 
         '--wa-step-color'       => $step_color,
         '--wa-step-font'        => $google_fonts[$step_font_key]['family'],
@@ -908,6 +1050,7 @@ function alchemy_forms_resolve_style($style_settings) {
     return [
         'inline'            => trim($inline),
         'mobile_full_width' => $mobile_full_width,
+        'button_margin_active' => $button_margin_active,
         'fonts'  => [
             ['key' => $title_font_key, 'font' => $google_fonts[$title_font_key], 'weight' => $title_weight],
             ['key' => $label_font_key, 'font' => $google_fonts[$label_font_key], 'weight' => $label_weight],
@@ -971,6 +1114,13 @@ function alchemy_forms_frontend_css() {
   --wa-input-focus: #2F4F3E;
   --wa-input-focus-shadow: rgba(47,79,62,0.15);
   --wa-upload-hover: #22392B;
+  --wa-upload-padding: 16px;
+  --wa-upload-bg: var(--wa-input-bg);
+  --wa-button-radius: var(--wa-radius);
+  --wa-button-margin-top: 0px;
+  --wa-button-margin-right: 0px;
+  --wa-button-margin-bottom: 0px;
+  --wa-button-margin-left: 0px;
   --wa-input-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --wa-input-weight: 400;
   --wa-input-size: 15px;
@@ -1060,7 +1210,7 @@ function alchemy_forms_frontend_css() {
 .wa-choice-option { display: flex; align-items: center; gap: 0.5rem; font-family: var(--wa-input-font); font-weight: 400; font-size: 0.92rem; color: var(--wa-input-text); margin-bottom: 0.5rem; cursor: pointer; }
 .wa-choice-option:last-child { margin-bottom: 0; }
 .wa-choice-option input[type=radio], .wa-choice-option input[type=checkbox] { width: auto; margin: 0; accent-color: var(--wa-input-focus); }
-.wa-file-input { border: 1.5px dashed var(--wa-input-border); border-radius: var(--wa-radius); padding: 1rem; background: var(--wa-input-bg); display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.wa-file-input { border: 1.5px dashed var(--wa-input-border); border-radius: var(--wa-radius); padding: var(--wa-upload-padding); background: var(--wa-upload-bg); display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
 .wa-file-input input[type=file] { font-family: var(--wa-input-font); font-size: 0.88rem; color: var(--wa-input-hint); max-width: 100%; min-width: 0; }
 .wa-file-input input[type=file]::file-selector-button {
   font-family: var(--wa-input-font); font-weight: 500; font-size: 0.85rem; color: #fff; background: var(--wa-input-focus);
@@ -1072,7 +1222,7 @@ function alchemy_forms_frontend_css() {
 .wa-payment-fixed-amount { margin: 0; padding: var(--wa-input-padding); font-size: 1.05rem; font-weight: 600; font-family: var(--wa-input-font); color: var(--wa-input-text); background: var(--wa-input-bg); border: 1px solid var(--wa-input-border); border-radius: var(--wa-radius); }
 .wa-form-submit {
   font-family: var(--wa-button-font); font-weight: var(--wa-button-weight); font-size: var(--wa-button-font-size); color: var(--wa-button-text);
-  background: var(--wa-button-bg); border: none; border-radius: var(--wa-radius); padding: var(--wa-button-padding); cursor: pointer;
+  background: var(--wa-button-bg); border: none; border-radius: var(--wa-button-radius); padding: var(--wa-button-padding); cursor: pointer;
   transition: background 0.15s ease, transform 0.1s ease;
 }
 .wa-form-submit:hover { background: var(--wa-button-bg-hover); }
@@ -1112,10 +1262,16 @@ function alchemy_forms_frontend_css() {
 .wa-form-step-nav .wa-form-prev,
 .wa-form-step-nav .wa-form-next {
   font-family: var(--wa-button-font); font-weight: var(--wa-button-weight); font-size: var(--wa-button-font-size); color: var(--wa-button-text);
-  background: var(--wa-button-bg); border: none; border-radius: var(--wa-radius); padding: var(--wa-button-padding); cursor: pointer;
+  background: var(--wa-button-bg); border: none; border-radius: var(--wa-button-radius); padding: var(--wa-button-padding); cursor: pointer;
   transition: background 0.15s ease, transform 0.1s ease;
 }
 .wa-form-step-nav .wa-form-prev { margin-right: auto; }
+/* Button margin (Button tab) — only active once a side is non-zero, via the
+   wrapper class. Negative values are allowed. The Back button keeps its
+   auto right margin, which is what pins it to the left of the Next button. */
+.wa-button-margin .wa-form-submit,
+.wa-button-margin .wa-form-step-nav .wa-form-next { margin: var(--wa-button-margin-top) var(--wa-button-margin-right) var(--wa-button-margin-bottom) var(--wa-button-margin-left); }
+.wa-button-margin .wa-form-step-nav .wa-form-prev { margin-top: var(--wa-button-margin-top); margin-bottom: var(--wa-button-margin-bottom); margin-left: var(--wa-button-margin-left); }
 .wa-form-step-nav .wa-form-prev:hover,
 .wa-form-step-nav .wa-form-next:hover { background: var(--wa-button-bg-hover); }
 @media (prefers-reduced-motion: reduce) {

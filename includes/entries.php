@@ -175,6 +175,22 @@ function alchemy_forms_entries_page() {
     <?php
 }
 
+/**
+ * A file field stores one URL per line (several, when the field allows
+ * multiple files). If $value is made up entirely of http(s) URLs, returns
+ * them as a list so each can be linked separately; otherwise [] and the
+ * caller shows the value as ordinary text.
+ */
+function alchemy_forms_entry_value_urls($value) {
+    if (!is_string($value)) return [];
+    $lines = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $value)), 'strlen'));
+    if (!$lines) return [];
+    foreach ($lines as $line) {
+        if (!preg_match('#^https?://#', $line)) return [];
+    }
+    return $lines;
+}
+
 function alchemy_forms_render_single_entry($entry_id) {
     global $wpdb;
     $table = alchemy_forms_entries_table();
@@ -198,8 +214,11 @@ function alchemy_forms_render_single_entry($entry_id) {
                     <tr>
                         <th><?php echo esc_html($label); ?></th>
                         <td>
-                            <?php if (is_string($value) && preg_match('#^https?://#', $value)) : ?>
-                                <a href="<?php echo esc_url($value); ?>" target="_blank" rel="noopener"><?php echo esc_html($value); ?></a>
+                            <?php $url_lines = alchemy_forms_entry_value_urls($value); ?>
+                            <?php if ($url_lines) : ?>
+                                <?php foreach ($url_lines as $line) : ?>
+                                    <a href="<?php echo esc_url($line); ?>" target="_blank" rel="noopener"><?php echo esc_html($line); ?></a><br>
+                                <?php endforeach; ?>
                             <?php else : ?>
                                 <?php echo nl2br(esc_html((string) $value)); ?>
                             <?php endif; ?>

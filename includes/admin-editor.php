@@ -157,6 +157,8 @@ function alchemy_forms_field_row($i, $f, $types, $icons = null, $all_fields = []
     $option_types = alchemy_forms_option_field_types();
     $options      = (isset($f['options']) && is_array($f['options'])) ? implode("\n", $f['options']) : '';
     $show_options = in_array($type, $option_types, true);
+    $is_file      = ($type === 'file');
+    $multiple     = $is_file && !empty($f['multiple']);
     $icon         = isset($icons[$type]) ? $icons[$type] : 'dashicons-admin-generic';
     $type_label   = isset($types[$type]) ? $types[$type] : $type;
 
@@ -174,6 +176,7 @@ function alchemy_forms_field_row($i, $f, $types, $icons = null, $all_fields = []
         . ($show_width && $width === 'half' ? ' · ' . __('Half width', 'alchemy-forms') : '')
         . ($show_meta && $required ? ' · ' . __('Required', 'alchemy-forms') : '')
         . ($show_meta && $hide_label ? ' · ' . __('Label hidden', 'alchemy-forms') : '')
+        . ($multiple ? ' · ' . __('Multiple files', 'alchemy-forms') : '')
         . ($is_hidden && isset($hidden_sources[$source]) ? ' · ' . $hidden_sources[$source] : ''));
 
     $condition            = (isset($f['condition']) && is_array($f['condition'])) ? $f['condition'] : [];
@@ -266,6 +269,16 @@ function alchemy_forms_field_row($i, $f, $types, $icons = null, $all_fields = []
                             </label>
                         <?php endif; ?>
                     </p>
+
+                    <?php if ($is_file) : ?>
+                        <p class="wa-field-row-inline">
+                            <label class="wa-field-required">
+                                <input type="checkbox" name="wa_fields[<?php echo esc_attr($i); ?>][multiple]" value="1" <?php checked($multiple); ?>>
+                                <?php esc_html_e('Allow multiple files', 'alchemy-forms'); ?>
+                            </label>
+                        </p>
+                        <p class="description" style="margin-top:-6px;"><?php echo esc_html(sprintf(__('Visitors can pick up to %d files at once. Each must be a PDF, JPG or PNG under 5MB.', 'alchemy-forms'), ALCHEMY_FORMS_MAX_FILES_PER_FIELD)); ?></p>
+                    <?php endif; ?>
 
                     <?php if ($show_options) : ?>
                         <p class="wa-field-options">
@@ -462,6 +475,9 @@ function alchemy_forms_style_metabox($post) {
     $input_padding   = alchemy_forms_resolve_style_px($style, 'input_padding', $d);
     $field_gap       = alchemy_forms_resolve_style_px($style, 'field_gap', $d);
     $input_hint      = alchemy_forms_resolve_style_color($style, 'input_hint_color', $d, 'muted_color');
+    $upload_padding  = alchemy_forms_resolve_style_px($style, 'upload_padding', $d, 0, 100);
+    $upload_bg       = alchemy_forms_resolve_style_optional_color($style, 'upload_bg_color');
+    $upload_bg_transparent = !empty($style['upload_bg_transparent']);
 
     $placeholder_style_opts = alchemy_forms_placeholder_font_style_options();
     $placeholder_font_opts  = alchemy_forms_placeholder_font_options();
@@ -483,6 +499,11 @@ function alchemy_forms_style_metabox($post) {
     $button_width        = alchemy_forms_resolve_style_choice($style, 'button_width', $d, array_keys($button_width_opts));
     $button_align        = alchemy_forms_resolve_style_choice($style, 'button_align', $d, array_keys($button_align_opts));
     $button_spacing      = alchemy_forms_resolve_style_px($style, 'button_spacing', $d, 0, 200);
+    $button_radius       = alchemy_forms_resolve_style_optional_px($style, 'button_radius', 0, 999);
+    $button_margin_top    = alchemy_forms_resolve_style_px($style, 'button_margin_top', $d, -200, 200);
+    $button_margin_right  = alchemy_forms_resolve_style_px($style, 'button_margin_right', $d, -200, 200);
+    $button_margin_bottom = alchemy_forms_resolve_style_px($style, 'button_margin_bottom', $d, -200, 200);
+    $button_margin_left   = alchemy_forms_resolve_style_px($style, 'button_margin_left', $d, -200, 200);
 
     $step_color       = alchemy_forms_resolve_style_color($style, 'step_color', $d);
     $step_font        = alchemy_forms_resolve_style_font($style, 'step_font', $ld, $google_fonts);
@@ -548,12 +569,27 @@ function alchemy_forms_style_metabox($post) {
         alchemy_forms_style_field_color('wa_style_input_bg', 'input_bg_color', $input_bg, __('Background color', 'alchemy-forms'));
         alchemy_forms_style_field_color('wa_style_input_text', 'input_text_color', $input_text, __('Text color', 'alchemy-forms'));
         alchemy_forms_style_field_color('wa_style_input_focus', 'input_focus_color', $input_focus, __('Focus color', 'alchemy-forms'), __('Used for the focus outline, the file-upload "Browse" button, and radio/checkbox controls.', 'alchemy-forms'));
-        alchemy_forms_style_field_color('wa_style_upload_hover', 'upload_hover_color', $upload_hover, __('File upload button hover color', 'alchemy-forms'));
         alchemy_forms_style_field_typography('input', 'input_font', $input_font, 'input_weight', $input_weight, $font_opts, $weight_opts, __('Font', 'alchemy-forms'));
         alchemy_forms_style_field_number('wa_style_input_font_size', 'input_font_size', $input_font_size, __('Font size (px)', 'alchemy-forms'));
         alchemy_forms_style_field_number('wa_style_input_padding', 'input_padding', $input_padding, __('Padding (px)', 'alchemy-forms'));
         alchemy_forms_style_field_number('wa_style_field_gap', 'field_gap', $field_gap, __('Gap between fields (px)', 'alchemy-forms'));
-        alchemy_forms_style_field_color('wa_style_input_hint', 'input_hint_color', $input_hint, __('File upload hint color', 'alchemy-forms'), __('The filename text and helper hint under a file upload field.', 'alchemy-forms'));
+        ?>
+        <h4 style="margin-top:24px;"><?php esc_html_e('File upload fields', 'alchemy-forms'); ?></h4>
+        <p class="description" style="margin-top:-8px;"><?php esc_html_e('The dashed box around a file upload field. Applies to every upload field in this form. The gap between fields above is unaffected — this box simply has its own inner padding.', 'alchemy-forms'); ?></p>
+        <?php
+        alchemy_forms_style_field_number('wa_style_upload_padding', 'upload_padding', $upload_padding, __('Box padding (px)', 'alchemy-forms'), 0, 100, __('Space between the dashed border and what\'s inside it. Lower this to make the upload field more compact.', 'alchemy-forms'));
+        alchemy_forms_style_field_color('wa_style_upload_bg', 'upload_bg_color', $upload_bg, __('Box background color', 'alchemy-forms'), __('Leave empty to use the Inputs background color above.', 'alchemy-forms'));
+        ?>
+        <p>
+            <label>
+                <input type="checkbox" name="wa_settings[style][upload_bg_transparent]" value="1" <?php checked($upload_bg_transparent); ?>>
+                <?php esc_html_e('Transparent background', 'alchemy-forms'); ?>
+            </label>
+            <span class="description"><?php esc_html_e('Overrides the background color above — useful on a dark or photo background.', 'alchemy-forms'); ?></span>
+        </p>
+        <?php
+        alchemy_forms_style_field_color('wa_style_input_hint', 'input_hint_color', $input_hint, __('Text color', 'alchemy-forms'), __('The "No file chosen" / filename text and the helper hint under it (e.g. white on a dark background).', 'alchemy-forms'));
+        alchemy_forms_style_field_color('wa_style_upload_hover', 'upload_hover_color', $upload_hover, __('"Choose File" button hover color', 'alchemy-forms'));
         ?>
     </div>
 
@@ -578,6 +614,15 @@ function alchemy_forms_style_metabox($post) {
         alchemy_forms_style_field_select('wa_style_button_width', 'button_width', $button_width, $button_width_opts, __('Width', 'alchemy-forms'));
         alchemy_forms_style_field_select('wa_style_button_align', 'button_align', $button_align, $button_align_opts, __('Alignment (when Auto width)', 'alchemy-forms'));
         alchemy_forms_style_field_number('wa_style_button_spacing', 'button_spacing', $button_spacing, __('Space above button (px)', 'alchemy-forms'), 0, 200);
+        alchemy_forms_style_field_number('wa_style_button_radius', 'button_radius', $button_radius, __('Corner radius (px)', 'alchemy-forms'), 0, 999, __('Leave empty to match the Container tab\'s corner radius (which also rounds the inputs). Use a large number, e.g. 999, for a pill shape.', 'alchemy-forms'));
+        ?>
+        <h4 style="margin-top:24px;"><?php esc_html_e('Button margin', 'alchemy-forms'); ?></h4>
+        <p class="description" style="margin-top:-8px;"><?php esc_html_e('Fine-tune the button\'s own margin, on top of "Space above button". Negative values pull the button toward — or over — whatever is next to it. Applies to the Submit button and the multi-step Next/Back buttons.', 'alchemy-forms'); ?></p>
+        <?php
+        alchemy_forms_style_field_number('wa_style_button_margin_top', 'button_margin_top', $button_margin_top, __('Top (px)', 'alchemy-forms'), -200, 200);
+        alchemy_forms_style_field_number('wa_style_button_margin_right', 'button_margin_right', $button_margin_right, __('Right (px)', 'alchemy-forms'), -200, 200, __('Not applied to the Back button, which is pinned to the left of the Next button.', 'alchemy-forms'));
+        alchemy_forms_style_field_number('wa_style_button_margin_bottom', 'button_margin_bottom', $button_margin_bottom, __('Bottom (px)', 'alchemy-forms'), -200, 200);
+        alchemy_forms_style_field_number('wa_style_button_margin_left', 'button_margin_left', $button_margin_left, __('Left (px)', 'alchemy-forms'), -200, 200);
         ?>
     </div>
 
@@ -1075,6 +1120,10 @@ add_action('save_post_wa_form', function ($post_id) {
                 'uid'        => (!empty($f['uid']) && is_string($f['uid'])) ? sanitize_text_field($f['uid']) : wp_generate_uuid4(),
             ];
 
+            if ($type === 'file') {
+                $field['multiple'] = !empty($f['multiple']) ? 1 : 0;
+            }
+
             if ($type === 'html') {
                 $field['content'] = $content;
             } elseif ($type === 'hidden') {
@@ -1170,6 +1219,9 @@ add_action('save_post_wa_form', function ($post_id) {
             'input_padding'      => alchemy_forms_resolve_style_px($style_in, 'input_padding', $d),
             'field_gap'          => alchemy_forms_resolve_style_px($style_in, 'field_gap', $d),
             'input_hint_color'   => alchemy_forms_resolve_style_color($style_in, 'input_hint_color', $d),
+            'upload_padding'        => alchemy_forms_resolve_style_px($style_in, 'upload_padding', $d, 0, 100),
+            'upload_bg_color'       => alchemy_forms_resolve_style_optional_color($style_in, 'upload_bg_color'),
+            'upload_bg_transparent' => !empty($style_in['upload_bg_transparent']) ? 1 : 0,
 
             'placeholder_color'      => alchemy_forms_resolve_style_color($style_in, 'placeholder_color', $d),
             'placeholder_font'       => alchemy_forms_resolve_style_choice($style_in, 'placeholder_font', $d, array_keys($placeholder_font_opts)),
@@ -1187,6 +1239,11 @@ add_action('save_post_wa_form', function ($post_id) {
             'button_width'       => alchemy_forms_resolve_style_choice($style_in, 'button_width', $d, array_keys($button_width_opts)),
             'button_align'       => alchemy_forms_resolve_style_choice($style_in, 'button_align', $d, array_keys($button_align_opts)),
             'button_spacing'     => alchemy_forms_resolve_style_px($style_in, 'button_spacing', $d, 0, 200),
+            'button_radius'      => alchemy_forms_resolve_style_optional_px($style_in, 'button_radius', 0, 999),
+            'button_margin_top'    => alchemy_forms_resolve_style_px($style_in, 'button_margin_top', $d, -200, 200),
+            'button_margin_right'  => alchemy_forms_resolve_style_px($style_in, 'button_margin_right', $d, -200, 200),
+            'button_margin_bottom' => alchemy_forms_resolve_style_px($style_in, 'button_margin_bottom', $d, -200, 200),
+            'button_margin_left'   => alchemy_forms_resolve_style_px($style_in, 'button_margin_left', $d, -200, 200),
 
             'step_color'       => alchemy_forms_resolve_style_color($style_in, 'step_color', $d),
             'step_font'        => alchemy_forms_resolve_style_font($style_in, 'step_font', $d, $google_fonts),
