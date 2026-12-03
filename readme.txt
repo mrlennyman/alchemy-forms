@@ -4,7 +4,7 @@ Tags: forms, form builder, contact form, multi-step forms, entries
 Requires at least: 6.2
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 3.3.0
+Stable tag: 3.3.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -45,6 +45,9 @@ Alchemy Forms registers three **read-only** abilities in the `alchemy-forms` cat
 All three require `manage_options` — entries can contain personal information submitted by site visitors, so this is intentionally not loosened to a lower capability.
 
 == Changelog ==
+
+= 3.3.1 =
+* Fixed the Ninja Forms importer skipping dropdown ("listselect") fields with a "fields aren't supported" warning, even though the import page lists dropdowns as carried over. They now import as dropdown fields with their label, required flag and options, and can be used as a condition trigger like any other imported field. (Multi-select dropdowns, "listmultiselect", are still skipped — there's no equivalent field type.)
 
 = 3.3.0 =
 * Added a form-level "Hide labels, show placeholders only" setting (Form Settings box). Text, email, phone, URL, number and paragraph fields hide their label and show their placeholder instead — or the label text itself if no placeholder is set (with a * when required) — and a dropdown shows its label as its first option. Radio buttons, checkboxes, dates and file uploads have no placeholder to carry the label, so they keep it. Hidden labels remain in the page for screen readers. Off by default; the existing per-field "Hide label" option is unchanged.

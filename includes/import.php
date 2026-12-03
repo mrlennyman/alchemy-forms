@@ -171,6 +171,7 @@ function alchemy_forms_nf_type_map() {
         'textarea'     => 'textarea',
         'date'         => 'date',
         'number'       => 'number',
+        'listselect'   => 'select',
         'listradio'    => 'radio',
         'listcheckbox' => 'checkbox',
         'checkbox'     => 'checkbox_single',
